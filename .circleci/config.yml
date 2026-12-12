@@ -49,20 +49,6 @@ jobs:
           folder: demo/site
           git_commit_author_email: "no-reply@timo-reymann.de"
           git_commit_author_name: "CircleCI"
-  pip-publish:
-    executor: python-linux
-    steps:
-      - checkout
-      - python/install-packages:
-          pkg-manager: uv
-          args: --all-extras
-      - run:
-          name: Publish package
-          command: |
-            uv build
-            uv publish \
-              --username "$TWINE_USERNAME" \
-              --password "$TWINE_PASSWORD"
 workflows:
   main:
     jobs:
@@ -74,13 +60,6 @@ workflows:
                 - main
           requires:
             - unit-test
-      - pip-publish:
-          name: publish-pypi
-          filters:
-            branches:
-              ignore: /.*/
-            tags:
-              only: /.*/
       - semantic-release/with_existing_config:
           name: semantic-release
           additional_packages: "@google/semantic-release-replace-plugin"
