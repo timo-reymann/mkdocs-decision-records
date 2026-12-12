@@ -1,3 +1,9 @@
+## [3.3.0](https://github.com/timo-reymann/mkdocs-decision-records/compare/3.2.0...3.3.0) (2026-12-12)
+
+### Features
+
+* publish releases to PyPI via trusted publishing ([50f3cbf](https://github.com/timo-reymann/mkdocs-decision-records/commit/50f3cbfd6a9b2cda1e4f74fa5158ab6edde617eb))
+
 ## [3.2.0](https://github.com/timo-reymann/mkdocs-decision-records/compare/3.1.1...3.2.0) (2026-10-03)
 
 ### Features
