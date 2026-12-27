@@ -48,6 +48,8 @@ mkdocs-decision-records
         validate_id_length: false
         # Generate an index.md listing all decision records (default: false)
         generate_index_page: false
+        # Accept MADR-style frontmatter (default: false)
+        use_madr_format: false
         # Configure available stages and the badge colors
         lifecycle_stages:
           {status}: {color}
@@ -189,6 +191,62 @@ With `generate_index_page: true`, the plugin writes an `index.md` into the decis
 
 The generated page is rendered like any other documentation page, so it works as a section landing
 page for plugins that pick up a folder's `index.md`.
+
+## MADR format support
+
+If your decision records follow the [MADR](https://adr.github.io/madr/) template instead of the
+plugin's native frontmatter, enable `use_madr_format: true`. The option changes how frontmatter is
+read - every other feature (validation, metadata table, index page, `decision_index.json`, ID
+logic) keeps working unchanged.
+
+### Field mapping
+
+| MADR frontmatter field | Plugin field  | Behavior with `use_madr_format: true`                                                                                                                              |
+|------------------------|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `status`               | `status`      | Required. A list uses its first entry. The MADR convention `superseded by ADR-0123` (plain or as markdown link, e.g. `superseded by [ADR-0123](0123-....md)`) is normalized to `status: superseded` + `superseded_by: 123`. |
+| `date`                 | `date`        | Required, `YYYY-MM-DD`.                                                                                                                                              |
+| `deciders` / `decision-makers` | `deciders` | Optional. `decision-makers` (MADR 4 naming) is accepted as an alias; a plain string is wrapped into a one-element list. Feeds the metadata table, the index page and `decision_index.json`. |
+| `id`                   | `id`          | Optional. Falls back to the first number in the file name (`0001-my-decision.md` → `1`, displayed padded as configured via `decision_id_length`). Without any numeric file name the regular `id: Required, but not set.` error is raised. |
+| `ticket`               | `ticket`      | Optional. Plugin-specific, has no MADR equivalent - keep it if you use `ticket_url_prefix`.                                                                           |
+| `superseded_by`        | `superseded_by` | Optional. Plugin-specific; usually not needed because the MADR `superseded by ADR-0123` status is parsed automatically. Must reference an existing record.            |
+
+MADR-only fields without a counterpart in the internal model (`consulted`, `informed`, `type`,
+`tags`) are ignored - they neither break the build nor appear in the index. The status badge honors
+your `lifecycle_stages` configuration, so MADR status values beyond the built-in ones work once
+configured.
+
+### Example
+
+```markdown
+---
+status: accepted
+date: 2024-11-08
+decision-makers:
+  - Jane Doe
+  - John Doe
+---
+
+# Use MADR 3.0.0 for decision records
+
+## Context and Problem Statement
+...
+```
+
+### Migrating existing MADR documents
+
+1. Set `use_madr_format: true` in the plugin config.
+2. Name your files with a leading number (MADR does not use numeric IDs, but this plugin's index,
+   sorting and superseding logic are ID-based): `0001-my-decision.md`. Alternatively keep an
+   explicit `id:` in the frontmatter - it wins over the file name.
+3. Make sure `date` is an ISO date (`YYYY-MM-DD`) and `status` is a single value - the plugin
+   enforces both like it does in the native format.
+4. Map your status vocabulary via `lifecycle_stages` if you use values like `draft` or `complete`.
+
+### Out of scope
+
+- Full MADR body-section parsing (`Decision Drivers`, `Considered Options`, option comparison
+  tables) - sections are only surfaced as generic page sections in `decision_index.json`.
+- `consulted` / `informed` frontmatter and RACI-style deciders are not merged into `deciders`.
 
 ## Motivation
 
