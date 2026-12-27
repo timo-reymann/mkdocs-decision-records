@@ -1,3 +1,13 @@
+## [3.4.0](https://github.com/timo-reymann/mkdocs-decision-records/compare/3.3.0...3.4.0) (2026-12-27)
+
+### Features
+
+* add use_madr_format option for MADR-compatible decision records ([69ab498](https://github.com/timo-reymann/mkdocs-decision-records/commit/69ab4988603c5a21614ba522675deef06ece0a03))
+
+### Bug Fixes
+
+* harden MADR mode per review findings ([5ad7dd3](https://github.com/timo-reymann/mkdocs-decision-records/commit/5ad7dd3f40b2374533cb4c826a7bd8bd65c47d78))
+
 ## [3.3.0](https://github.com/timo-reymann/mkdocs-decision-records/compare/3.2.0...3.3.0) (2026-12-12)
 
 ### Features
