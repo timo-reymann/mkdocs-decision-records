@@ -441,3 +441,95 @@ def test_madr_validated_record_keeps_index_logic():
     assert errors == []
     assert dr.id == "001"
     assert dr.deciders == ["Jane Doe"]
+
+
+def test_madr_meta_normalizes_quoted_date_string():
+    file = _make_named_file("0001-decision")
+    post = Post(
+        "Content",
+        status="accepted",
+        date="2024-11-08",
+        deciders=["Jane Doe"],
+    )
+    raw = RawDecisionRecord.from_file(file, post, madr_format=True)
+    assert raw.date == datetime.date(2024, 11, 8)
+
+
+def test_madr_meta_keeps_non_iso_date_string_for_validation():
+    file = _make_named_file("0001-decision")
+    post = Post(
+        "Content",
+        status="accepted",
+        date="not-a-date",
+        deciders=["Jane Doe"],
+    )
+    raw = RawDecisionRecord.from_file(file, post, madr_format=True)
+    dr, errors = raw.validate(
+        validate_id_len=False, padded_id_len=3, required_deciders_count=1
+    )
+    assert dr is not None
+    assert dr.date == "not-a-date"
+
+
+def test_madr_filename_zero_does_not_become_template_id():
+    file = _make_named_file("0000-real-decision")
+    post = Post(
+        "Content",
+        status="accepted",
+        date="2024-11-08",
+        deciders=["Jane Doe"],
+    )
+    raw = RawDecisionRecord.from_file(file, post, madr_format=True)
+    assert raw._id is None
+    dr, errors = raw.validate(
+        validate_id_len=False, padded_id_len=3, required_deciders_count=1
+    )
+    assert dr is None
+    assert any(
+        e.field == "id" and "Required, but not set." in e.message for e in errors
+    )
+
+
+def test_madr_explicit_zero_id_is_template():
+    file = _make_named_file("template")
+    post = Post("Content", id=0, status="accepted", date="2024-11-08")
+    raw = RawDecisionRecord.from_file(file, post, madr_format=True)
+    dr, errors = raw.validate(
+        validate_id_len=False, padded_id_len=3, required_deciders_count=1
+    )
+    assert errors == []
+    assert dr.is_template()
+
+
+def test_madr_superseded_link_captures_target():
+    file = _make_named_file("0002-old-decision")
+    post = Post(
+        "Content",
+        status="superseded by [ADR-0001](0001-example.md)",
+        date="2024-11-08",
+        deciders=["Jane Doe"],
+    )
+    raw = RawDecisionRecord.from_file(file, post, madr_format=True)
+    assert raw.status == "superseded"
+    assert raw.superseded_by == 1
+    assert raw.superseded_by_link == "0001-example.md"
+    dr, errors = raw.validate(
+        validate_id_len=False, padded_id_len=3, required_deciders_count=1
+    )
+    assert errors == []
+    assert dr.superseded_by == "001"
+    assert dr.superseded_by_link == "0001-example.md"
+
+
+def test_madr_superseded_plain_status_has_no_link():
+    file = _make_named_file("0002-old-decision")
+    post = Post(
+        "Content",
+        status="superseded by ADR-0001",
+        date="2024-11-08",
+        deciders=["Jane Doe"],
+    )
+    raw = RawDecisionRecord.from_file(file, post, madr_format=True)
+    assert raw.status == "superseded"
+    assert raw.superseded_by == 1
+    assert raw.superseded_by_link is None
