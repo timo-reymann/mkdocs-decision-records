@@ -206,7 +206,7 @@ logic) keeps working unchanged.
 | `status`               | `status`      | Required. A list uses its first entry. The MADR convention `superseded by ADR-0123` (plain or as markdown link, e.g. `superseded by [ADR-0123](0123-....md)`) is normalized to `status: superseded` + `superseded_by: 123`. |
 | `date`                 | `date`        | Required, `YYYY-MM-DD`.                                                                                                                                              |
 | `deciders` / `decision-makers` | `deciders` | Optional. `decision-makers` (MADR 4 naming) is accepted as an alias; a plain string is wrapped into a one-element list. Feeds the metadata table, the index page and `decision_index.json`. |
-| `id`                   | `id`          | Optional. Falls back to the first number in the file name (`0001-my-decision.md` → `1`, displayed padded as configured via `decision_id_length`). Without any numeric file name the regular `id: Required, but not set.` error is raised. |
+| `id`                   | `id`          | Optional. Falls back to the first number in the file name (`0001-my-decision.md` → `1`, displayed padded as configured via `decision_id_length`). Without any numeric file name the regular `id: Required, but not set.` error is raised. A file name numbered `0000` does **not** become a template - mark templates with an explicit `id: 0` in frontmatter instead. |
 | `ticket`               | `ticket`      | Optional. Plugin-specific, has no MADR equivalent - keep it if you use `ticket_url_prefix`.                                                                           |
 | `superseded_by`        | `superseded_by` | Optional. Plugin-specific; usually not needed because the MADR `superseded by ADR-0123` status is parsed automatically. Must reference an existing record.            |
 
@@ -214,6 +214,17 @@ MADR-only fields without a counterpart in the internal model (`consulted`, `info
 `tags`) are ignored - they neither break the build nor appear in the index. The status badge honors
 your `lifecycle_stages` configuration, so MADR status values beyond the built-in ones work once
 configured.
+
+Additional behavior with `use_madr_format: true`:
+
+- **Unique effective IDs**: two records resolving to the same ID (e.g. two files both numbered
+  `0001-...`) abort the build with a `Uses same id as ...` error instead of silently overwriting
+  each other in the index.
+- **Superseded-by link cross-check**: when the status is a markdown link
+  (`superseded by [ADR-0003](0003-new.md)`), the linked file must be the record the label names.
+  A mismatch (e.g. the target file overrides its `id`) aborts the build.
+- **Quoted dates**: a quoted ISO date string (`date: '2024-11-08'`) is parsed into a real date
+  so the metadata table and `decision_index.json` behave identically to unquoted dates.
 
 ### Example
 
