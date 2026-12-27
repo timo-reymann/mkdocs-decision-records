@@ -1,11 +1,23 @@
 import dataclasses
 import datetime
+import re
 
 from frontmatter import Post
 from mkdocs.structure.files import File
 from mkdocs.structure.pages import Page
 
 from mkdocs_decision_records._markdown_utils import extract_first_h1
+
+
+# MADR writes a superseded decision as "superseded by ADR-0123" in the status
+# field (optionally as a markdown link, e.g. "superseded by [ADR-0123](...)")
+# instead of using a separate `superseded_by` frontmatter key.
+MADR_SUPERSEDED_STATUS_RE = re.compile(
+    r"^\s*superseded\s+by\s+(?:\[?\s*(?:ADR[\s_-]*)?)?(\d+)",
+    re.IGNORECASE,
+)
+
+MADR_DECIDERS_ALIASES = ("decision-makers", "decision_makers")
 
 
 class InvalidMetaDataError:
@@ -51,13 +63,18 @@ class RawDecisionRecord:
 
     @staticmethod
     def from_file(
-        file: File, meta: Post | None, markdown: str | None = None
+        file: File,
+        meta: Post | None,
+        markdown: str | None = None,
+        madr_format: bool = False,
     ) -> "RawDecisionRecord":
         if meta:
             markdown = meta.content
             meta = meta.to_dict()
         else:
             meta = file.page.meta
+        if madr_format:
+            meta = RawDecisionRecord._madr_meta_to_plugin_meta(meta, file)
         page_title = file.page.title if file.page is not None else None
         return RawDecisionRecord(
             _file=file,
@@ -73,6 +90,58 @@ class RawDecisionRecord:
             deciders=meta.get("deciders", None),
             ticket=meta.get("ticket", None),
         )
+
+    @staticmethod
+    def _madr_meta_to_plugin_meta(meta: dict, file: File) -> dict:
+        """Map MADR-style frontmatter onto the plugin's native field set.
+
+        MADR 3.0.0 documents carry ``status``, ``deciders``/``decision-makers``
+        and ``date`` frontmatter, but no ``id``. The mapping:
+
+        - ``status``: a list is collapsed to its first entry; the MADR
+          convention ``superseded by ADR-0123`` (plain or as markdown link) is
+          normalized to ``status: superseded`` plus ``superseded_by: 123``.
+        - ``deciders``: ``decision-makers``/``decision_makers`` are accepted as
+          aliases; a plain string is wrapped into a single-item list.
+          MADR-only fields like ``consulted``/``informed`` are not merged in.
+        - ``id``: falls back to the first number in the file name
+          (e.g. ``0001-my-decision.md`` -> ``0001``) so the plugin's ID-based
+          index/lookup logic keeps working; without a numeric file name the
+          regular "id required" validation error surfaces.
+        - MADR-only fields (``type``, ``tags``, ``consulted``, ``informed``)
+          are simply ignored - they have no counterpart in the internal model.
+        """
+        meta = dict(meta)
+
+        status = meta.get("status", None)
+        if isinstance(status, list):
+            status = status[0] if status else None
+        if isinstance(status, str) and (
+            match := MADR_SUPERSEDED_STATUS_RE.match(status)
+        ):
+            meta["status"] = "superseded"
+            meta.setdefault("superseded_by", int(match.group(1)))
+        elif status is not None:
+            meta["status"] = status
+
+        if meta.get("deciders", None) is None:
+            for key in ("deciders",) + MADR_DECIDERS_ALIASES:
+                deciders = meta.get(key, None)
+                if deciders is not None:
+                    break
+        else:
+            deciders = meta.get("deciders", None)
+        if isinstance(deciders, str):
+            # MADR templates allow a single person as plain string
+            deciders = [deciders.strip()] if deciders.strip() else None
+        if deciders is not None:
+            meta["deciders"] = deciders
+
+        if meta.get("id", None) is None and file is not None:
+            if match := re.search(r"\d+", file.name or ""):
+                meta["id"] = match.group(0)
+
+        return meta
 
     def display_id(self, padded_len: int) -> str:
         return format_decision_record_display_id(self._id, padded_len)

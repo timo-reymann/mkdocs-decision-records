@@ -42,6 +42,9 @@ CONFIG_DECISION_ID_LENGTH_DEFAULT = 3
 CONFIG_DECISION_ID_LENGTH_VALIDATE_KEY = "validate_id_length"
 CONFIG_DECISION_ID_LENGTH_VALIDATE_DEFAULT = False
 
+CONFIG_USE_MADR_FORMAT_KEY = "use_madr_format"
+CONFIG_USE_MADR_FORMAT_DEFAULT = False
+
 CONFIG_GENERATE_INDEX_PAGE_KEY = "generate_index_page"
 CONFIG_GENERATE_INDEX_PAGE_DEFAULT = False
 
@@ -149,6 +152,10 @@ class DecisionRecordsPlugin(BasePlugin):
                 bool, default=CONFIG_GENERATE_INDEX_PAGE_DEFAULT
             ),
         ),
+        (
+            CONFIG_USE_MADR_FORMAT_KEY,
+            config_options.Type(bool, default=CONFIG_USE_MADR_FORMAT_DEFAULT),
+        ),
     )
     _dr_page_mapping: dict[str, NormalizedDecisionRecord] = {}
 
@@ -158,7 +165,9 @@ class DecisionRecordsPlugin(BasePlugin):
         meta: frontmatter.Post | None = None,
         markdown: str | None = None,
     ) -> NormalizedDecisionRecord:
-        raw = RawDecisionRecord.from_file(file, meta, markdown)
+        raw = RawDecisionRecord.from_file(
+            file, meta, markdown, madr_format=self.use_madr_format
+        )
         dr, errors = raw.validate(
             validate_id_len=self.validate_id_length,
             padded_id_len=self.id_length,
@@ -313,7 +322,11 @@ class DecisionRecordsPlugin(BasePlugin):
             )
 
         if dr.status == "superseded":
-            superseded_by = page.meta.get("superseded_by", None)
+            # In MADR format the superseding record is encoded in the status
+            # itself ("superseded by ADR-0123") and mapped to
+            # `dr.superseded_by` during parsing - fall back to it when the
+            # frontmatter does not carry its own `superseded_by` key.
+            superseded_by = page.meta.get("superseded_by", None) or dr.superseded_by
             if superseded_by is None:
                 raise InvalidMetaDataError(
                     page,
@@ -379,6 +392,13 @@ class DecisionRecordsPlugin(BasePlugin):
         return self.config.get(
             CONFIG_GENERATE_INDEX_PAGE_KEY,
             CONFIG_GENERATE_INDEX_PAGE_DEFAULT,
+        )
+
+    @property
+    def use_madr_format(self) -> bool:
+        return self.config.get(
+            CONFIG_USE_MADR_FORMAT_KEY,
+            CONFIG_USE_MADR_FORMAT_DEFAULT,
         )
 
     @staticmethod
