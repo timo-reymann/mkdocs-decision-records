@@ -2,7 +2,7 @@ import json
 import re
 import os
 from typing import Any, Generator
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import frontmatter
 from mkdocs.config import config_options
@@ -16,6 +16,9 @@ from mkdocs.utils import get_relative_url
 from mkdocs_decision_records._html_parser import BasicTextContentParser
 from mkdocs_decision_records._markdown_utils import _list, _meta_table
 from mkdocs_decision_records._model_meta import MetaModel
+from mkdocs_decision_records._model_record import (
+    InvalidMetaDataError as RawInvalidMetaDataError,
+)
 from mkdocs_decision_records._model_record import (
     NormalizedDecisionRecord,
     RawDecisionRecord,
@@ -41,6 +44,9 @@ CONFIG_DECISION_ID_LENGTH_KEY = "decision_id_length"
 CONFIG_DECISION_ID_LENGTH_DEFAULT = 3
 CONFIG_DECISION_ID_LENGTH_VALIDATE_KEY = "validate_id_length"
 CONFIG_DECISION_ID_LENGTH_VALIDATE_DEFAULT = False
+
+CONFIG_USE_MADR_FORMAT_KEY = "use_madr_format"
+CONFIG_USE_MADR_FORMAT_DEFAULT = False
 
 CONFIG_GENERATE_INDEX_PAGE_KEY = "generate_index_page"
 CONFIG_GENERATE_INDEX_PAGE_DEFAULT = False
@@ -149,6 +155,10 @@ class DecisionRecordsPlugin(BasePlugin):
                 bool, default=CONFIG_GENERATE_INDEX_PAGE_DEFAULT
             ),
         ),
+        (
+            CONFIG_USE_MADR_FORMAT_KEY,
+            config_options.Type(bool, default=CONFIG_USE_MADR_FORMAT_DEFAULT),
+        ),
     )
     _dr_page_mapping: dict[str, NormalizedDecisionRecord] = {}
 
@@ -158,7 +168,9 @@ class DecisionRecordsPlugin(BasePlugin):
         meta: frontmatter.Post | None = None,
         markdown: str | None = None,
     ) -> NormalizedDecisionRecord:
-        raw = RawDecisionRecord.from_file(file, meta, markdown)
+        raw = RawDecisionRecord.from_file(
+            file, meta, markdown, madr_format=self.use_madr_format
+        )
         dr, errors = raw.validate(
             validate_id_len=self.validate_id_length,
             padded_id_len=self.id_length,
@@ -178,7 +190,10 @@ class DecisionRecordsPlugin(BasePlugin):
 
             dr_index = {
                 "id": dr.id,
-                "date": dr.date.isoformat(),
+                # MADR mode tolerates quoted dates (they stay plain strings in
+                # the frontmatter), so format date-agnostically instead of
+                # assuming a datetime.date with .isoformat().
+                "date": self._format_date(dr.date),
                 "title": dr.title,
                 "status": dr.status,
                 # Site-relative URL of the rendered page, e.g.
@@ -250,6 +265,24 @@ class DecisionRecordsPlugin(BasePlugin):
 
             parsed_frontmatter = frontmatter.loads(doc.content_string)
             dr = self._parse_decision_record_page(doc, parsed_frontmatter)
+
+            # The mapping is keyed by the effective id - two records resolving
+            # to the same id would silently replace each other (and drop one
+            # from the JSON/index outputs), so reject duplicates up front.
+            # Template records (id 0) are exempt: several MADR files can carry
+            # the template frontmatter without harm.
+            existing = self._dr_page_mapping.get(dr.id)
+            if existing is not None and not (dr.is_template() and existing.is_template()):
+                raise InvalidMetaDataExcpetion(
+                    doc.page,
+                    [
+                        RawInvalidMetaDataError(
+                            doc,
+                            "id",
+                            f"Uses same id as {existing.file.src_path}",
+                        )
+                    ],
+                )
             self._dr_page_mapping[dr.id] = dr
 
         if self.generate_index_page:
@@ -313,7 +346,11 @@ class DecisionRecordsPlugin(BasePlugin):
             )
 
         if dr.status == "superseded":
-            superseded_by = page.meta.get("superseded_by", None)
+            # In MADR format the superseding record is encoded in the status
+            # itself ("superseded by ADR-0123") and mapped to
+            # `dr.superseded_by` during parsing - fall back to it when the
+            # frontmatter does not carry its own `superseded_by` key.
+            superseded_by = page.meta.get("superseded_by", None) or dr.superseded_by
             if superseded_by is None:
                 raise InvalidMetaDataError(
                     page,
@@ -337,6 +374,33 @@ class DecisionRecordsPlugin(BasePlugin):
                     "Decision records with identifier %s has not been found"
                     % superseded_by,
                 )
+
+            if dr.superseded_by_link:
+                # The MADR status was a markdown link - the label id and the
+                # link destination must denote the same record, otherwise the
+                # rendered "Superseded by" link and the JSON index would point
+                # at the wrong decision.
+                link_target = os.path.basename(
+                    unquote(dr.superseded_by_link.split("#")[0])
+                )
+                linked = next(
+                    (
+                        record
+                        for record in self._dr_page_mapping.values()
+                        if os.path.basename(record.file.src_uri) == link_target
+                    ),
+                    None,
+                )
+                expected_id = format_decision_record_display_id(
+                    superseded_by_id, padded_len=self.id_length
+                )
+                if linked is not None and linked.id != expected_id:
+                    raise InvalidMetaDataError(
+                        page,
+                        "superseded_by",
+                        "Superseded by link points to %s (id %s), but the status references %s"
+                        % (linked.file.src_path, linked.id, superseded_by),
+                    )
 
             meta_model.add(
                 key="Superseded by",
@@ -379,6 +443,13 @@ class DecisionRecordsPlugin(BasePlugin):
         return self.config.get(
             CONFIG_GENERATE_INDEX_PAGE_KEY,
             CONFIG_GENERATE_INDEX_PAGE_DEFAULT,
+        )
+
+    @property
+    def use_madr_format(self) -> bool:
+        return self.config.get(
+            CONFIG_USE_MADR_FORMAT_KEY,
+            CONFIG_USE_MADR_FORMAT_DEFAULT,
         )
 
     @staticmethod

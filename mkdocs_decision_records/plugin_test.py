@@ -1,15 +1,19 @@
 import io
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 import yaml
 from mkdocs.structure.files import File, Files
 
+from mkdocs_decision_records._model_record import RawDecisionRecord
 from mkdocs_decision_records.plugin import (
     CONFIG_LIFECYCLE_COLORS_KEY,
     CONFIG_TICKET_URL_PREFIX,
+    CONFIG_USE_MADR_FORMAT_KEY,
     DecisionRecordsPlugin,
     InvalidMetaDataError,
+    InvalidMetaDataExcpetion,
 )
 
 
@@ -1118,3 +1122,340 @@ def test_on_files_generates_index_in_nested_decisions_folder():
     plugin.on_files(files, config=config)
 
     assert "internal/adr/index.md" in [f.src_uri for f in files]
+
+
+# --- MADR format support (use_madr_format) ---
+
+
+MADR_FIXTURE = (
+    Path(__file__).parent / "fixtures" / "madr_3" / "0001-use-madr-format.md"
+)
+
+
+def test_use_madr_format_default_is_false():
+    plugin = _index_plugin()
+
+    assert plugin.use_madr_format is False
+
+
+def _madr_plugin(**options):
+    """Isolated plugin instance (load_config gives each test its own config)."""
+    plugin = DecisionRecordsPlugin()
+    errors, _warnings = plugin.load_config({"use_madr_format": True, **options})
+    assert not errors
+    return plugin
+
+
+def test_on_files_default_mode_does_not_understand_madr_fields():
+    """Without the option, MADR-style frontmatter behaves exactly as before."""
+    plugin = _index_plugin()
+    files = MagicMock()
+    files.documentation_pages.return_value = [
+        File.generated(
+            config := MagicMock(),
+            src_uri="adr/0001-use-madr-format.md",
+            content=MADR_FIXTURE.read_text(),
+        ),
+    ]
+
+    with pytest.raises(InvalidMetaDataExcpetion):
+        plugin.on_files(files, config=config)
+
+
+def test_on_files_parses_madr_3_fixture():
+    """A real MADR 3.0.0 record (no `id`, `decision-makers` naming) is parsed."""
+    plugin = _index_plugin(use_madr_format=True)
+    plugin._dr_page_mapping = {}
+    config = MagicMock()
+    files = Files(
+        [
+            File.generated(
+                config,
+                src_uri="adr/0001-use-madr-format.md",
+                content=MADR_FIXTURE.read_text(),
+            ),
+        ]
+    )
+
+    plugin.on_files(files, config=config)
+
+    assert list(plugin._dr_page_mapping.keys()) == ["001"]
+    dr = plugin._dr_page_mapping["001"]
+    assert dr.status == "accepted"
+    assert str(dr.date).startswith("2024-11-08")
+    assert dr.deciders == ["Jane Doe", "John Doe"]
+    assert dr.title == "001 - Use MADR 3.0.0 for decision records"
+
+
+def test_on_files_madr_mode_generates_index_page():
+    plugin = _index_plugin(use_madr_format=True, generate_index_page=True)
+    config = MagicMock()
+    files = Files(
+        [
+            File.generated(
+                config,
+                src_uri="adr/0001-use-madr-format.md",
+                content=MADR_FIXTURE.read_text(),
+            ),
+        ]
+    )
+
+    plugin.on_files(files, config=config)
+
+    index_file = next(f for f in files if f.src_uri == "adr/index.md")
+    assert "| ID | Date | Title | Status | Deciders |" in index_file.content_string
+    assert "[Use MADR 3.0.0 for decision records](0001-use-madr-format.md)" in (
+        index_file.content_string
+    )
+
+
+def test_on_page_markdown_madr_mode_derives_id_from_filename():
+    plugin = _madr_plugin()
+    page = MagicMock()
+    page.file.src_uri = "adr/0007-madr-decision.md"
+    page.file.name = "0007-madr-decision"
+    page.file.page = page
+    page.meta = {
+        "status": "accepted",
+        "date": "2024-11-08",
+        "decision-makers": ["Jane Doe"],
+    }
+    page.title = "MADR decision"
+    files = MagicMock()
+    files.documentation_pages.return_value = []
+    result = plugin.on_page_markdown("Body text", page, {}, files)
+    assert "007 - MADR decision" in result
+    assert "Jane Doe" in result
+
+
+def test_on_page_markdown_madr_mode_superseded_status_from_madr():
+    plugin = _madr_plugin()
+    page_superseded = MagicMock()
+    page_superseded.file.src_uri = "adr/001-decision.md"
+    page_superseded.page = page_superseded
+    page_superseded.meta = {
+        "id": 1,
+        "date": "2021-12-13",
+        "deciders": ["decider1"],
+        "status": "accepted",
+    }
+    page_superseded.title = "Decision 1"
+    plugin._dr_page_mapping = {"001": page_superseded}
+    page = MagicMock()
+    page.file.src_uri = "adr/0002-old-decision.md"
+    page.file.name = "0002-old-decision"
+    page.file.page = page
+    # MADR encodes the replacement in the status, not in superseded_by
+    page.meta = {
+        "status": "superseded by ADR-001",
+        "date": "2021-12-13",
+        "decision-makers": "Jane Doe",
+    }
+    page.title = "Old decision"
+    files = MagicMock()
+    files.documentation_pages.return_value = []
+    result = plugin.on_page_markdown("Body text", page, {}, files)
+    assert "002 - Old decision" in result
+    assert "Superseded by" in result
+    assert "001" in result
+
+
+def test_on_page_markdown_madr_mode_superseded_markdown_link_status():
+    plugin = _madr_plugin()
+    page = MagicMock()
+    page.file.src_uri = "adr/0002-old-decision.md"
+    page.file.name = "0002-old-decision"
+    page.file.page = page
+    page.meta = {
+        # MADR 2.x style: status as markdown link to the superseding record
+        "status": "superseded by [ADR-0001](0001-example.md)",
+        "date": "2021-12-13",
+    }
+    page.title = "Old decision"
+    files = MagicMock()
+    files.documentation_pages.return_value = []
+    plugin._dr_page_mapping = {}
+
+    # Prove the status was normalized (not rejected) before the missing-target
+    # path: the raw record resolves label + link target to id 1.
+    raw = RawDecisionRecord.from_file(page.file, None, "Body text", madr_format=True)
+    assert raw.status == "superseded"
+    assert raw.superseded_by == 1
+    assert raw.superseded_by_link == "0001-example.md"
+
+    with pytest.raises(InvalidMetaDataError) as exc:
+        # 0001 is not in the mapping, so the superseded_by lookup must fail -
+        # distinguishing this from an earlier status-normalization failure.
+        plugin.on_page_markdown("Body text", page, {}, files)
+    message = getattr(exc.value, "message", None) or str(exc.value)
+    assert "superseded_by" in message
+    assert "001" in message
+
+
+def test_on_page_markdown_madr_mode_missing_numeric_filename_id_errors():
+    plugin = _madr_plugin()
+    page = MagicMock()
+    page.file.src_uri = "adr/madr-decision.md"
+    page.file.name = "madr-decision"
+    page.file.page = page
+    page.meta = {"status": "accepted", "date": "2024-11-08"}
+    page.title = "MADR decision"
+    files = MagicMock()
+    files.documentation_pages.return_value = []
+    with pytest.raises(InvalidMetaDataExcpetion):
+        plugin.on_page_markdown("Body text", page, {}, files)
+
+
+def test_on_files_madr_mode_rejects_duplicate_effective_ids():
+    """Two MADR records with the same filename-derived id must fail the build."""
+    plugin = _madr_plugin()
+    files = MagicMock()
+    files.documentation_pages.return_value = [
+        File.generated(
+            MagicMock(),
+            src_uri="adr/0001-first.md",
+            content=_create_content(
+                "# First",
+                {"status": "accepted", "date": "2024-01-01", "deciders": ["A"]},
+            ),
+        ),
+        File.generated(
+            MagicMock(),
+            src_uri="adr/0001-second.md",
+            content=_create_content(
+                "# Second",
+                {"status": "accepted", "date": "2024-01-02", "deciders": ["B"]},
+            ),
+        ),
+    ]
+    with pytest.raises(InvalidMetaDataExcpetion) as exc:
+        plugin.on_files(files, config=MagicMock())
+    assert "Uses same id as adr/0001-first.md" in str(exc.value)
+
+
+def test_on_files_madr_mode_zero_filename_number_is_not_template():
+    """`0000-real-decision.md` without an id must error, not become a template."""
+    plugin = _madr_plugin()
+    files = MagicMock()
+    files.documentation_pages.return_value = [
+        File.generated(
+            MagicMock(),
+            src_uri="adr/0000-real-decision.md",
+            content=_create_content(
+                "# Real decision",
+                {"status": "accepted", "date": "2024-01-01", "deciders": ["A"]},
+            ),
+        ),
+    ]
+    with pytest.raises(InvalidMetaDataExcpetion):
+        plugin.on_files(files, config=MagicMock())
+    assert plugin._dr_page_mapping == {}
+
+
+def test_on_files_madr_mode_explicit_zero_id_is_template():
+    plugin = _madr_plugin()
+    files = MagicMock()
+    files.documentation_pages.return_value = [
+        File.generated(
+            MagicMock(),
+            src_uri="adr/template.md",
+            content=_create_content(
+                "# Template",
+                {"id": 0, "status": "accepted", "date": "2024-01-01"},
+            ),
+        ),
+    ]
+    plugin.on_files(files, config=MagicMock())
+    assert plugin._dr_page_mapping["000"].is_template() is True
+
+
+def test_on_files_madr_mode_separate_filename_ids_do_not_collide():
+    plugin = _madr_plugin()
+    files = MagicMock()
+    files.documentation_pages.return_value = [
+        File.generated(
+            MagicMock(),
+            src_uri="adr/0001-first.md",
+            content=_create_content(
+                "# First",
+                {"status": "accepted", "date": "2024-01-01", "deciders": ["A"]},
+            ),
+        ),
+        File.generated(
+            MagicMock(),
+            src_uri="adr/0002-second.md",
+            content=_create_content(
+                "# Second",
+                {"status": "accepted", "date": "2024-01-02", "deciders": ["B"]},
+            ),
+        ),
+    ]
+    plugin.on_files(files, config=MagicMock())
+    assert set(plugin._dr_page_mapping) == {"001", "002"}
+
+
+def test_on_page_markdown_madr_mode_superseded_link_target_id_mismatch():
+    """The link destination must denote the record the status label names."""
+    plugin = _madr_plugin()
+    page = MagicMock()
+    page.file.src_uri = "adr/0002-old-decision.md"
+    page.file.name = "0002-old-decision"
+    page.file.page = page
+    # 0003-new.md carries an explicit id override (7), so it lives under "007"
+    # while the status label references ADR-0003 (another record).
+    plugin._dr_page_mapping = {
+        "003": MagicMock(
+            id="003",
+            file=MagicMock(src_uri="adr/0003-decision.md", src_path="adr/0003-decision.md"),
+        ),
+        "007": MagicMock(
+            id="007",
+            file=MagicMock(src_uri="adr/0003-new.md", src_path="adr/0003-new.md"),
+        ),
+    }
+    page.meta = {
+        "status": "superseded by [ADR-0003](0003-new.md)",
+        "date": "2021-12-13",
+    }
+    page.title = "Old decision"
+    files = MagicMock()
+    files.documentation_pages.return_value = []
+    with pytest.raises(InvalidMetaDataError) as exc:
+        plugin.on_page_markdown("Body text", page, {}, files)
+    message = getattr(exc.value, "message", None) or str(exc.value)
+    assert "0003-new.md" in message
+    assert "007" in message
+    assert "003" in message
+
+
+def test_on_page_markdown_madr_mode_superseded_link_target_matches():
+    plugin = _madr_plugin()
+    page = MagicMock()
+    page.file.src_uri = "adr/0002-old-decision.md"
+    page.file.name = "0002-old-decision"
+    page.file.page = page
+    linked = MagicMock(id="003", file=MagicMock(src_uri="adr/0003-new.md"))
+    linked.file.url_relative_to.return_value = "0003-new/"
+    plugin._dr_page_mapping = {"003": linked}
+    page.meta = {
+        "status": "superseded by [ADR-0003](0003-new.md)",
+        "date": "2021-12-13",
+    }
+    page.title = "Old decision"
+    files = MagicMock()
+    files.documentation_pages.return_value = []
+    result = plugin.on_page_markdown("Body text", page, {}, files)
+    assert "Superseded by" in result
+    assert "003" in result
+
+
+def test_generate_index_handles_quoted_madr_date_string():
+    """MADR dates can remain strings - the index must not assume .isoformat()."""
+    plugin = DecisionRecordsPlugin()
+    dr = _dr_mock()
+    dr.date = "2024-01-01"
+    plugin._dr_page_mapping = {"001": dr}
+
+    [entry] = list(plugin._generate_index())
+
+    assert entry["date"] == "2024-01-01"
