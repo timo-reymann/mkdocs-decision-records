@@ -17,6 +17,13 @@ MADR_SUPERSEDED_STATUS_RE = re.compile(
     re.IGNORECASE,
 )
 
+# The link form "superseded by [ADR-0123](0123-target.md)" carries the target
+# document - the plugin cross-checks its effective id against the label id.
+MADR_SUPERSEDED_LINK_RE = re.compile(
+    r"^superseded\s+by\s+\[(?:ADR[-_ ]?)?\d+\]\(([^)]+)\)",
+    re.IGNORECASE,
+)
+
 MADR_DECIDERS_ALIASES = ("decision-makers", "decision_makers")
 
 
@@ -40,6 +47,7 @@ class NormalizedDecisionRecord:
     date: datetime.date
     deciders: list[str]
     superseded_by: str | None = None
+    superseded_by_link: str | None = None
     ticket: str | None = None
 
     def is_template(self):
@@ -57,6 +65,7 @@ class RawDecisionRecord:
     title: str | None
     status: str | None
     superseded_by: int | None = None
+    superseded_by_link: str | None = None
     date: datetime.date | None = None
     deciders: list[str] | None = None
     ticket: str | None = None
@@ -86,6 +95,7 @@ class RawDecisionRecord:
             or extract_first_h1(markdown),
             status=meta.get("status", None) or "",
             superseded_by=meta.get("superseded_by", None),
+            superseded_by_link=meta.get("superseded_by_link", None),
             date=meta.get("date", None),
             deciders=meta.get("deciders", None),
             ticket=meta.get("ticket", None),
@@ -107,7 +117,11 @@ class RawDecisionRecord:
         - ``id``: falls back to the first number in the file name
           (e.g. ``0001-my-decision.md`` -> ``0001``) so the plugin's ID-based
           index/lookup logic keeps working; without a numeric file name the
-          regular "id required" validation error surfaces.
+          regular "id required" validation error surfaces. A file name whose
+          number is ``0`` does *not* produce the reserved template id - only an
+          explicit frontmatter ``id: 0`` marks a record as template.
+        - ``date``: a quoted ISO date string is parsed into a real
+          ``datetime.date`` so downstream date handling sees a consistent type.
         - MADR-only fields (``type``, ``tags``, ``consulted``, ``informed``)
           are simply ignored - they have no counterpart in the internal model.
         """
@@ -118,9 +132,20 @@ class RawDecisionRecord:
         if deciders is not None:
             meta["deciders"] = deciders
 
+        if isinstance(meta.get("date", None), str):
+            try:
+                meta["date"] = datetime.date.fromisoformat(meta["date"])
+            except ValueError:
+                # Not ISO - leave the string so the date validation surfaces it.
+                pass
+
         if meta.get("id", None) is None and file is not None:
             if match := re.search(r"\d+", file.name or ""):
-                meta["id"] = match.group(0)
+                # The template id (0) is reserved - deriving it implicitly from
+                # a file name like `0000-my-decision.md` would silently hide a
+                # real decision from the indexes, so only nonzero numbers count.
+                if int(match.group(0)) != 0:
+                    meta["id"] = match.group(0)
 
         return meta
 
@@ -130,11 +155,12 @@ class RawDecisionRecord:
         status = meta.get("status", None)
         if isinstance(status, list):
             status = status[0] if status else None
-        if isinstance(status, str) and (
-            match := MADR_SUPERSEDED_STATUS_RE.match(status)
-        ):
-            meta.setdefault("superseded_by", int(match.group(1)))
-            return "superseded"
+        if isinstance(status, str):
+            if link_match := MADR_SUPERSEDED_LINK_RE.match(status):
+                meta["superseded_by_link"] = link_match.group(1)
+            if match := MADR_SUPERSEDED_STATUS_RE.match(status):
+                meta.setdefault("superseded_by", int(match.group(1)))
+                return "superseded"
         return status
 
     @staticmethod
@@ -221,8 +247,10 @@ class RawDecisionRecord:
         if self.status == "superseded" and self.superseded_by is not None:
             superseded_by_id = int(self.superseded_by)
             superseded_by = format_decision_record_display_id(superseded_by_id, padded_id_len)
+            superseded_by_link = self.superseded_by_link
         else:
             superseded_by = None
+            superseded_by_link = None
 
         # At this point we have a valid decision record
         assert self.status is not None
@@ -232,6 +260,7 @@ class RawDecisionRecord:
             file=self._file,
             id=self.display_id(padded_id_len),
             superseded_by=superseded_by,
+            superseded_by_link=superseded_by_link,
             title=self.title,
             status=self.status,
             date=self.date,
