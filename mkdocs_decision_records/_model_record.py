@@ -13,7 +13,7 @@ from mkdocs_decision_records._markdown_utils import extract_first_h1
 # field (optionally as a markdown link, e.g. "superseded by [ADR-0123](...)")
 # instead of using a separate `superseded_by` frontmatter key.
 MADR_SUPERSEDED_STATUS_RE = re.compile(
-    r"^\s*superseded\s+by\s+(?:\[?\s*(?:ADR[\s_-]*)?)?(\d+)",
+    r"^superseded\s+by\s+(?:\[ADR[-_ ]?|ADR[-_ ])?(\d+)",
     re.IGNORECASE,
 )
 
@@ -113,27 +113,8 @@ class RawDecisionRecord:
         """
         meta = dict(meta)
 
-        status = meta.get("status", None)
-        if isinstance(status, list):
-            status = status[0] if status else None
-        if isinstance(status, str) and (
-            match := MADR_SUPERSEDED_STATUS_RE.match(status)
-        ):
-            meta["status"] = "superseded"
-            meta.setdefault("superseded_by", int(match.group(1)))
-        elif status is not None:
-            meta["status"] = status
-
-        if meta.get("deciders", None) is None:
-            for key in ("deciders",) + MADR_DECIDERS_ALIASES:
-                deciders = meta.get(key, None)
-                if deciders is not None:
-                    break
-        else:
-            deciders = meta.get("deciders", None)
-        if isinstance(deciders, str):
-            # MADR templates allow a single person as plain string
-            deciders = [deciders.strip()] if deciders.strip() else None
+        meta["status"] = RawDecisionRecord._madr_status(meta)
+        deciders = RawDecisionRecord._madr_deciders(meta)
         if deciders is not None:
             meta["deciders"] = deciders
 
@@ -142,6 +123,37 @@ class RawDecisionRecord:
                 meta["id"] = match.group(0)
 
         return meta
+
+    @staticmethod
+    def _madr_status(meta: dict) -> str | None:
+        """Normalize the MADR status field, resolving 'superseded by ADR-n'."""
+        status = meta.get("status", None)
+        if isinstance(status, list):
+            status = status[0] if status else None
+        if isinstance(status, str) and (
+            match := MADR_SUPERSEDED_STATUS_RE.match(status)
+        ):
+            meta.setdefault("superseded_by", int(match.group(1)))
+            return "superseded"
+        return status
+
+    @staticmethod
+    def _madr_deciders(meta: dict) -> list[str] | None:
+        """Resolve deciders from `deciders` or MADR's `decision-makers`."""
+        deciders = meta.get("deciders", None)
+        if deciders is None:
+            deciders = next(
+                (
+                    meta[alias]
+                    for alias in MADR_DECIDERS_ALIASES
+                    if meta.get(alias, None) is not None
+                ),
+                None,
+            )
+        if isinstance(deciders, str):
+            # MADR templates allow a single person as plain string
+            deciders = [deciders.strip()] if deciders.strip() else None
+        return deciders
 
     def display_id(self, padded_len: int) -> str:
         return format_decision_record_display_id(self._id, padded_len)
