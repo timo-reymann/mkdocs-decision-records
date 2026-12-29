@@ -1,5 +1,6 @@
 mkdocs-decision-records
 ===
+[![Standard Readme Style](https://img.shields.io/badge/readme%20style-standard-brightgreen.svg?style=flat-square)](https://github.com/RichardLitt/standard-readme)
 [![PyPI version](https://badge.fury.io/py/mkdocs-decision-records.svg)](https://pypi.org/project/mkdocs-decision-records)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/mkdocs-decision-records)](https://pypi.org/project/mkdocs-decision-records)
 [![LICENSE](https://img.shields.io/github/license/timo-reymann/mkdocs-decision-records)](https://github.com/timo-reymann/mkdocs-decision-records/blob/main/LICENSE)
@@ -17,18 +18,12 @@ mkdocs-decision-records
     Manage decision records with mkdocs in a customizable and minimal fashion.
 </p>
 
-## Features
+## Background
 
-- Customizable status colors and lifecycle
-- Enforces information to be present for ADRs
-- Allows description being kept as markdown
-- Opt-in generated index page listing all decision records
+I love ADRs and documenting decisions in general. This plugin makes it a bit easier, enforcing basic meta information
+while keeping the format open enough so you can do your thing.
 
-## Demo
-
-[You can find a Demo on GitHub Pages](https://timo-reymann.github.io/mkdocs-decision-records/)
-
-## Installation
+## Install
 
 1. Install `mkdocs-decision-records` from the PyPi registry using your favorite package manager
 2. Configure your `mkdocs.yml`
@@ -123,6 +118,17 @@ mkdocs-decision-records
    * [Link type] [Link to ADR] <!-- example: Refined by [ADR-0005](0005-example.md) -->
    * … <!-- numbers of links can vary -->
    ```
+
+## Features
+
+- Customizable status colors and lifecycle
+- Enforces information to be present for ADRs
+- Allows description being kept as markdown
+- Opt-in generated index page listing all decision records
+
+## Demo
+
+[You can find a Demo on GitHub Pages](https://timo-reymann.github.io/mkdocs-decision-records/)
 
 ## Superseding ADRs
 
@@ -259,23 +265,6 @@ decision-makers:
   tables) - sections are only surfaced as generic page sections in `decision_index.json`.
 - `consulted` / `informed` frontmatter and RACI-style deciders are not merged into `deciders`.
 
-## Motivation
-
-I love ADRs and documenting decisions in general. This plugin makes it a bit easier, enforcing basic meta information
-while keeping the format open enough so you can do your thing.
-
-## Contributing
-
-I love your input! I want to make contributing to this project as easy and transparent as possible, whether it's:
-
-- Reporting a bug
-- Discussing the current state of the configuration
-- Submitting a fix
-- Proposing new features
-- Becoming a maintainer
-
-To get started please read the [Contribution Guidelines](./CONTRIBUTING.md).
-
 ## Development
 
 ### Requirements
@@ -297,3 +286,18 @@ poetry install
 - [mkdocs-macros-adr-summary](https://github.com/febus982/mkdocs-macros-adr-summary)
     - works entirely with macros
     - no metadata table at the top
+
+## Contributing
+
+I love your input! I want to make contributing to this project as easy and transparent as possible, whether it's:
+
+- Reporting a bug
+- Discussing the current state of the configuration
+- Submitting a fix
+- Proposing new features
+- Becoming a maintainer
+
+To get started please read the [Contribution Guidelines](./CONTRIBUTING.md).
+
+## License
+This project is licensed under the terms of the [LICENSE](./LICENSE) file.
